@@ -20,6 +20,7 @@ class TTSService {
 
     const voiceId = VOICE_MAP[language] || VOICE_MAP['default'];
     const apiKey  = process.env.ELEVENLABS_API_KEY;
+    logger.info('ElevenLabs key starts with: ' + (apiKey ? apiKey.substring(0, 8) : 'MISSING'));
 
     try {
       const response = await axios.post(

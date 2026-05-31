@@ -99,8 +99,7 @@
       const token = document.getElementById('token').value.trim();
       if (!token) { log('❌ Paste token first!'); return; }
 
-      ws = new WebSocket(`ws://localhost:8080/call?token=${token}`);
-
+ws = new WebSocket(`wss://swarsetu-backend-production.up.railway.app/call?token=${token}`);
       ws.onopen = () => log('✅ Connected!');
 
       ws.onmessage = async (e) => {
