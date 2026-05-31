@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>SwarSetu Test</title>
+  <style>
+    body { 
+      font-family: monospace; 
+      background: #0f0f1a; 
+      color: #fff;
+      padding: 20px;
+    }
+    input { 
+      width: 100%; 
+      padding: 10px; 
+      margin: 5px 0;
+      background: #1a1a2e;
+      color: #fff;
+      border: 1px solid #333;
+      border-radius: 6px;
+    }
+    button {
+      padding: 10px 20px;
+      margin: 5px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .btn-connect { background: #4f46e5; color: #fff; }
+    .btn-join    { background: #059669; color: #fff; }
+    .btn-record  { background: #dc2626; color: #fff; }
+    .btn-stop    { background: #6b7280; color: #fff; }
+    #log { 
+      margin-top: 20px;
+      background: #000;
+      color: #0f0;
+      padding: 20px;
+      height: 200px;
+      overflow-y: auto;
+      border-radius: 6px;
+    }
+    #subtitles {
+      margin-top: 10px;
+      background: #1a1a2e;
+      padding: 20px;
+      height: 200px;
+      overflow-y: auto;
+      border-radius: 6px;
+    }
+    .my-text    { color: #82caff; }
+    .their-text { color: #86efac; }
+    .translated { color: #fbbf24; font-style: italic; }
+  </style>
+</head>
+<body>
+
+  <h2>🎙️ SwarSetu Test</h2>
+
+  <input id="token"     placeholder="Paste your JWT token here" />
+  <input id="callId"    placeholder="Call ID" value="test-call-001" />
+  <input id="myLang"    placeholder="Your language (en, hi, bn...)" value="en" />
+  <input id="theirLang" placeholder="Their language (hi, en, bn...)" value="hi" />
+
+  <br/>
+  <button class="btn-connect" onclick="connect()">1. Connect</button>
+  <button class="btn-join"    onclick="joinCall()">2. Join Call</button>
+  <button class="btn-record"  onclick="startListening()">3. Start Speaking</button>
+  <button class="btn-stop"    onclick="stopListening()">4. Stop Speaking</button>
+
+  <h3>📋 Log</h3>
+  <div id="log"></div>
+
+  <h3>💬 Subtitles</h3>
+  <div id="subtitles"></div>
+
+  <script>
+    let ws, recognition;
+    const audioQueue = [];
+    let isPlaying    = false;
+    let myUserId     = null;
+
+    function log(msg) {
+      const div  = document.getElementById('log');
+      div.innerHTML += new Date().toLocaleTimeString() + ' — ' + msg + '<br>';
+      div.scrollTop  = div.scrollHeight;
+    }
+
+    function addSubtitle(text, isMe, type) {
+      const div = document.getElementById('subtitles');
+      let cls   = isMe ? 'my-text' : 'their-text';
+      let who   = isMe ? 'You' : 'Them';
+      if (type === 'translated') cls = 'translated';
+      div.innerHTML += `<div class="${cls}">${who}${type === 'translated' ? ' (translated)' : ''}: ${text}</div>`;
+      div.scrollTop  = div.scrollHeight;
+    }
+
+    // ── 1. Connect to WebSocket ──────────────────────────
+    function connect() {
+      const token = document.getElementById('token').value.trim();
+      if (!token) { log('❌ Paste token first!'); return; }
+
+      ws = new WebSocket(`ws://localhost:8080/call?token=${token}`);
+
+      ws.onopen = () => log('✅ Connected!');
+
+      ws.onmessage = async (e) => {
+        const msg = JSON.parse(e.data);
+
+        switch(msg.type) {
+          case 'connected':
+            myUserId = msg.payload.userId;
+            log('👋 Welcome ' + msg.payload.userName);
+            break;
+
+          case 'call_joined':
+            log('📞 Joined call — ' + 
+                msg.payload.participants.length + ' participant(s)');
+            break;
+
+          case 'participant_joined':
+            log('👤 ' + msg.payload.userName + ' joined!');
+            break;
+
+          case 'participant_left':
+            log('👋 Other person left');
+            break;
+
+          case 'transcript':
+            const isMe = msg.payload.speakerId === myUserId;
+            if (msg.payload.isFinal) {
+              addSubtitle(msg.payload.text, isMe, 'original');
+            }
+            break;
+
+          case 'translated_text':
+            addSubtitle(msg.payload.text, false, 'translated');
+            break;
+
+          case 'audio_chunk':
+            audioQueue.push(msg.payload.data);
+            if (!isPlaying) playNext();
+            break;
+
+          case 'error':
+            log('❌ ' + msg.payload.message);
+            break;
+        }
+      };
+
+      ws.onerror = () => log('❌ Connection error');
+      ws.onclose = () => log('🔌 Disconnected');
+    }
+
+    // ── 2. Join Call ─────────────────────────────────────
+    function joinCall() {
+      if (!ws) { log('❌ Connect first!'); return; }
+      const callId = document.getElementById('callId').value;
+      const myLang = document.getElementById('myLang').value;
+      ws.send(JSON.stringify({
+        type:    'join_call',
+        payload: { callId, language: myLang }
+      }));
+      log('📞 Joining call...');
+    }
+
+    // ── 3. Start Listening (Web Speech API) ──────────────
+    function startListening() {
+      if (!ws) { log('❌ Connect first!'); return; }
+
+      // Check browser support
+      if (!('webkitSpeechRecognition' in window) && 
+          !('SpeechRecognition' in window)) {
+        log('❌ Web Speech API not supported — use Chrome!');
+        return;
+      }
+
+      const SpeechRecognition = window.SpeechRecognition || 
+                                window.webkitSpeechRecognition;
+      recognition = new SpeechRecognition();
+
+      const myLang = document.getElementById('myLang').value;
+
+      // Map our language codes to Web Speech API codes
+      const langMap = {
+        'en': 'en-US',
+        'hi': 'hi-IN',
+        'bn': 'bn-IN',
+        'ta': 'ta-IN',
+        'te': 'te-IN',
+        'mr': 'mr-IN',
+        'gu': 'gu-IN',
+        'kn': 'kn-IN',
+        'ml': 'ml-IN',
+        'pa': 'pa-IN',
+        'es': 'es-ES',
+        'fr': 'fr-FR',
+        'de': 'de-DE',
+        'zh': 'zh-CN',
+        'ja': 'ja-JP',
+        'ar': 'ar-SA',
+        'ru': 'ru-RU',
+        'ko': 'ko-KR'
+      };
+
+      recognition.lang       = langMap[myLang] || 'en-US';
+      recognition.continuous = true;  // Keep listening
+      recognition.interimResults = true;  // Show partial results
+
+      recognition.onstart = () => {
+        log('🎤 Listening in ' + recognition.lang + '...');
+      };
+
+      recognition.onresult = (event) => {
+        let finalText   = '';
+        let partialText = '';
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalText += transcript;
+          } else {
+            partialText += transcript;
+          }
+        }
+
+        if (partialText) {
+          // Show partial transcript locally only
+          log('🗣️ ' + partialText);
+        }
+
+        if (finalText.trim()) {
+          log('✅ You said: ' + finalText);
+
+          // Send final transcript to server
+          ws.send(JSON.stringify({
+            type:    'transcript_text',  // New message type!
+            payload: {
+              text:     finalText.trim(),
+              language: myLang
+            }
+          }));
+
+          addSubtitle(finalText.trim(), true, 'original');
+        }
+      };
+
+      recognition.onerror = (e) => {
+        log('❌ Speech error: ' + e.error);
+      };
+
+      recognition.onend = () => {
+        log('⏹️ Stopped listening');
+      };
+
+      recognition.start();
+    }
+
+    // ── 4. Stop Listening ────────────────────────────────
+    function stopListening() {
+      if (recognition) {
+        recognition.stop();
+      }
+    }
+
+    // ── Audio Playback ───────────────────────────────────
+    async function playNext() {
+      if (audioQueue.length === 0) {
+        isPlaying = false;
+        return;
+      }
+
+      isPlaying    = true;
+      const base64 = audioQueue.shift();
+
+      try {
+        const binary = atob(base64);
+        const bytes  = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+
+        const audioCtx = new (window.AudioContext || 
+                               window.webkitAudioContext)();
+        const buffer   = await audioCtx.decodeAudioData(bytes.buffer);
+        const source   = audioCtx.createBufferSource();
+        source.buffer  = buffer;
+        source.connect(audioCtx.destination);
+        source.onended = () => playNext();
+        source.start(0);
+        log('🔊 Playing translated audio...');
+      } catch(e) {
+        playNext();
+      }
+    }
+  </script>
+</body>
+</html>
