@@ -1,22 +1,6 @@
 const axios  = require('axios');
 const logger = require('../config/logger');
 
-// Language code mapping for LibreTranslate
-const LANG_MAP = {
-  'en': 'en', 'hi': 'hi', 'bn': 'bn', 'ta': 'ta',
-  'te': 'te', 'mr': 'mr', 'es': 'es', 'fr': 'fr',
-  'de': 'de', 'zh': 'zh', 'ar': 'ar', 'ru': 'ru',
-  'ja': 'ja', 'ko': 'ko', 'pt': 'pt', 'it': 'it',
-  'nl': 'nl', 'pl': 'pl', 'tr': 'tr', 'vi': 'vi'
-};
-
-// Multiple free LibreTranslate servers for fallback
-const SERVERS = [
-  'https://libretranslate.com',
-  'https://translate.argosopentech.com',
-  'https://libretranslate.de',
-];
-
 class TranslationService {
   constructor() {
     this.cache = new Map();
@@ -26,69 +10,83 @@ class TranslationService {
     if (!text?.trim()) return text;
     if (from === to)   return text;
 
-    // Check cache first
     const cacheKey = `${from}:${to}:${text}`;
     if (this.cache.has(cacheKey)) {
       return this.cache.get(cacheKey);
     }
 
-    const sourceLang = LANG_MAP[from] || from;
-    const targetLang = LANG_MAP[to]   || to;
-
-    // Try each server in order
-    for (const server of SERVERS) {
-      try {
-        const response = await axios.post(
-          `${server}/translate`,
-          {
-            q:      text,
-            source: sourceLang,
-            target: targetLang,
-            format: 'text'
-          },
-          {
-            headers: { 'Content-Type': 'application/json' },
-            timeout: 8000
-          }
-        );
-
-        const translated = response.data?.translatedText?.trim();
-        if (!translated) continue;
-
-        // Cache it
-        if (this.cache.size > 1000) {
-          const firstKey = this.cache.keys().next().value;
-          this.cache.delete(firstKey);
-        }
-        this.cache.set(cacheKey, translated);
-
-        logger.info(`Translated [${from}→${to}]: "${text}" → "${translated}"`);
-        return translated;
-
-      } catch (err) {
-        logger.warn(`LibreTranslate server ${server} failed: ${err.message}`);
-        continue; // Try next server
+    // Try Google Translate free endpoint first (best quality)
+    try {
+      const result = await this.googleTranslate(text, from, to);
+      if (result) {
+        this.saveCache(cacheKey, result);
+        logger.info(`Translated [${from}→${to}]: "${text}" → "${result}"`);
+        return result;
       }
+    } catch (err) {
+      logger.warn(`Google Translate failed: ${err.message}`);
     }
 
-    // All LibreTranslate servers failed — fallback to MyMemory
-    logger.warn('All LibreTranslate servers failed, falling back to MyMemory');
-    return this.myMemoryFallback(text, from, to);
+    // Fallback to MyMemory
+    try {
+      const result = await this.myMemory(text, from, to);
+      if (result) {
+        this.saveCache(cacheKey, result);
+        logger.info(`Translated (MyMemory) [${from}→${to}]: "${text}" → "${result}"`);
+        return result;
+      }
+    } catch (err) {
+      logger.warn(`MyMemory failed: ${err.message}`);
+    }
+
+    return text; // Return original if all fail
   }
 
-  async myMemoryFallback(text, from, to) {
-    try {
-      const response = await axios.get(
-        'https://api.mymemory.translated.net/get',
-        {
-          params: { q: text, langpair: `${from}|${to}` },
-          timeout: 5000
-        }
-      );
-      return response.data?.responseData?.translatedText?.trim() || text;
-    } catch {
-      return text; // Return original if everything fails
+  async googleTranslate(text, from, to) {
+    const url = 'https://translate.googleapis.com/translate_a/single';
+    const response = await axios.get(url, {
+      params: {
+        client: 'gtx',
+        sl:     from,
+        tl:     to,
+        dt:     't',
+        q:      text
+      },
+      timeout: 8000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      }
+    });
+
+    // Google returns nested arrays — extract translated text
+    const data = response.data;
+    if (data && data[0]) {
+      let translated = '';
+      for (const segment of data[0]) {
+        if (segment[0]) translated += segment[0];
+      }
+      return translated.trim();
     }
+    return null;
+  }
+
+  async myMemory(text, from, to) {
+    const response = await axios.get(
+      'https://api.mymemory.translated.net/get',
+      {
+        params: { q: text, langpair: `${from}|${to}` },
+        timeout: 5000
+      }
+    );
+    return response.data?.responseData?.translatedText?.trim() || null;
+  }
+
+  saveCache(key, value) {
+    if (this.cache.size > 1000) {
+      const firstKey = this.cache.keys().next().value;
+      this.cache.delete(firstKey);
+    }
+    this.cache.set(key, value);
   }
 }
 
