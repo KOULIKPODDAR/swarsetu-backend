@@ -13,6 +13,7 @@ const { connectDB }    = require('./config/database');
 const { connectRedis } = require('./config/redis');
 const logger           = require('./config/logger');
 const authRoutes       = require('./routes/auth');
+const contactRoutes    = require('./routes/contacts');
 const RoomManager      = require('./websocket/roomManager');
 const CallHandler      = require('./websocket/callHandler');
 const User             = require('./models/User');
@@ -29,6 +30,7 @@ app.use(morgan('dev'));
 
 // ── REST Routes ───────────────────────────────────────
 app.use('/api/auth', authRoutes);
+app.use('/api/contacts', contactRoutes);
 
 app.get('/health', (req, res) => {
   res.json({

@@ -3,46 +3,49 @@ const jwt     = require('jsonwebtoken');
 const User    = require('../models/User');
 const router  = express.Router();
 
-// ── Helper: create JWT token ──────────────────────────
 function signToken(userId) {
-  return jwt.sign(
-    { id: userId },
-    process.env.JWT_SECRET,
-    { expiresIn: '7d' }
-  );
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
+}
+
+// Random avatar colour for new users
+const AVATAR_COLORS = ['#1a237e', '#00838f', '#6a1b9a', '#c62828', '#2e7d32', '#e65100', '#283593'];
+function randomColor() {
+  return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 }
 
 // ── POST /api/auth/register ───────────────────────────
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password, preferredLanguage } = req.body;
+    const { name, email, password, preferredLanguage, phoneNumber } = req.body;
 
-    // Check if email already exists
-    const existing = await User.findOne({ email });
-    if (existing) {
-      return res.status(400).json({ 
-        error: 'Email already registered' 
-      });
+    // Email already exists?
+    const existingEmail = await User.findOne({ email: email?.toLowerCase().trim() });
+    if (existingEmail) {
+      return res.status(400).json({ error: 'Email already registered' });
     }
 
-    // Create new user
-    const user  = await User.create({ 
-      name, 
-      email, 
-      password, 
-      preferredLanguage 
+    // Phone already exists? (only if provided)
+    if (phoneNumber?.trim()) {
+      const existingPhone = await User.findOne({ phoneNumber: phoneNumber.trim() });
+      if (existingPhone) {
+        return res.status(400).json({ error: 'Phone number already registered' });
+      }
+    }
+
+    const user = await User.create({
+      name,
+      email,
+      password,
+      preferredLanguage,
+      phoneNumber: phoneNumber?.trim() || undefined,
+      avatarColor: randomColor()
     });
-    
+
     const token = signToken(user._id);
 
     res.status(201).json({
       token,
-      user: {
-        id:                user._id,
-        name:              user.name,
-        email:             user.email,
-        preferredLanguage: user.preferredLanguage
-      }
+      user: user.toPublicJSON()
     });
 
   } catch (err) {
@@ -55,25 +58,18 @@ router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // Find user and include password field
-    const user = await User.findOne({ email }).select('+password');
-    
+    const user = await User.findOne({ email: email?.toLowerCase().trim() })
+                           .select('+password');
+
     if (!user || !(await user.isPasswordCorrect(password))) {
-      return res.status(401).json({ 
-        error: 'Invalid email or password' 
-      });
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
 
     const token = signToken(user._id);
 
     res.json({
       token,
-      user: {
-        id:                user._id,
-        name:              user.name,
-        email:             user.email,
-        preferredLanguage: user.preferredLanguage
-      }
+      user: user.toPublicJSON()
     });
 
   } catch (err) {
