@@ -14,8 +14,10 @@ const { connectRedis } = require('./config/redis');
 const logger           = require('./config/logger');
 const authRoutes       = require('./routes/auth');
 const contactRoutes    = require('./routes/contacts');
+const callRoutes       = require('./routes/calls');
 const RoomManager      = require('./websocket/roomManager');
 const CallHandler      = require('./websocket/callHandler');
+const presenceManager  = require('./websocket/presenceManager');
 const User             = require('./models/User');
 
 const app    = express();
@@ -31,6 +33,7 @@ app.use(morgan('dev'));
 // ── REST Routes ───────────────────────────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/contacts', contactRoutes);
+app.use('/api/calls', callRoutes);
 
 app.get('/health', (req, res) => {
   res.json({
@@ -85,6 +88,9 @@ wss.on('connection', async (ws, req) => {
 
   logger.info(`WS: ${user.name} connected`);
 
+  // Mark user online + notify their contacts
+  presenceManager.userConnected(ws);
+
   // Create call handler for this connection
   const handler = new CallHandler(ws, roomManager);
   handler.init();
@@ -100,6 +106,10 @@ wss.on('connection', async (ws, req) => {
   }));
 
   ws.on('pong', () => { ws.isAlive = true; });
+
+  ws.on('close', () => {
+    presenceManager.userDisconnected(ws);
+  });
 });
 
 // ── Heartbeat ─────────────────────────────────────────

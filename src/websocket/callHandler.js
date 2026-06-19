@@ -1,3 +1,5 @@
+const SignalingHandler   = require('./signalingHandler');
+const Call               = require('../models/Call');
 const STTService         = require('../services/sttService');
 const translationService = require('../services/translationService');
 const ttsService         = require('../services/ttsService');
@@ -11,8 +13,10 @@ class CallHandler {
     this.language    = 'en';
     this.stt         = null;
     this.muted       = false;
+   this.signaling   = new SignalingHandler(ws);
+    this.callStartTime = null;
+    this.transcriptLines = [];  // shared record of the conversation
   }
-
   // ── Initialize ────────────────────────────────────────
   init() {
     this.ws.on('message', async (data) => {
@@ -32,6 +36,13 @@ class CallHandler {
 
   // ── Message Router ────────────────────────────────────
   async handleMessage(msg) {
+    // Signaling messages (call_user, accept_call, decline_call, cancel_call)
+    const signalingTypes = ['call_user', 'accept_call', 'decline_call', 'cancel_call'];
+    if (signalingTypes.includes(msg.type)) {
+      this.signaling.handle(msg.type, msg.payload);
+      return;
+    }
+
     switch (msg.type) {
       case 'join_call':
         await this.joinCall(msg.payload);
@@ -57,6 +68,7 @@ class CallHandler {
   async joinCall({ callId, language }) {
     this.callId   = callId;
     this.language = language || 'en';
+    this.callStartTime = Date.now();
 
     // Join room
     const room = this.roomManager.joinRoom(callId, {
@@ -166,6 +178,16 @@ class CallHandler {
           `[${this.language}→${other.language}] ` +
           `"${text}" → "${translated}"`
         );
+        // Record this line in the room's shared transcript
+        this.roomManager.addTranscriptLine(this.callId, {
+          speakerId:   this.ws.userId,
+          speakerName: this.ws.userName,
+          original:    text,
+          translated:  translated,
+          fromLang:    this.language,
+          toLang:      other.language,
+          at:          new Date()
+        });
 
         // Step 2 — Send translated subtitle
         this.sendToWs(other.ws, 'translated_text', {
@@ -235,11 +257,57 @@ class CallHandler {
       this.stt = null;
     }
     if (this.callId) {
-      this.roomManager.leaveRoom(this.callId, this.ws.userId);
-      this.sendToOthers('participant_left', {
-        userId: this.ws.userId
-      });
+      const callId = this.callId;
+
+      // Notify the other person
+      this.sendToOthers('participant_left', { userId: this.ws.userId });
+
+      // Check the room BEFORE leaving
+      const meta = this.roomManager.getRoomMeta(callId);
+      const participantsBefore = this.roomManager.getParticipants(callId);
+
+      // Leave the room
+      this.roomManager.leaveRoom(callId, this.ws.userId);
+
+      // If the room is now empty, save the call to history (once)
+      const participantsAfter = this.roomManager.getParticipants(callId);
+      if (participantsAfter.length === 0 && meta && meta.transcript && meta.transcript.length > 0) {
+        await this.saveCallToHistory(callId, meta, participantsBefore);
+        this.roomManager.clearRoomMeta(callId);
+      }
+
       this.callId = null;
+    }
+  }
+
+  // Save the completed call to the database
+  async saveCallToHistory(callId, meta, participants) {
+    try {
+      // Identify caller (first joiner) and receiver (the other)
+      const callerId = meta.firstJoiner;
+      const caller   = participants.find(p => p.userId === callerId);
+      const receiver = participants.find(p => p.userId !== callerId);
+
+      const duration = Math.floor((Date.now() - meta.startTime) / 1000);
+
+      await Call.create({
+        callId,
+        caller:       callerId,
+        receiver:     receiver?.userId,
+        callerName:   caller?.userName   || 'User',
+        receiverName: receiver?.userName || 'User',
+        callerLang:   caller?.language   || 'en',
+        receiverLang: receiver?.language || 'en',
+        status:       'completed',
+        startedAt:    new Date(meta.startTime),
+        endedAt:      new Date(),
+        duration,
+        transcript:   meta.transcript
+      });
+
+      logger.info(`Call saved to history: ${callId} (${duration}s, ${meta.transcript.length} lines)`);
+    } catch (err) {
+      logger.error(`Failed to save call: ${err.message}`);
     }
   }
 }

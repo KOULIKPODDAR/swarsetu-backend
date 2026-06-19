@@ -62,9 +62,7 @@ const userSchema = new mongoose.Schema({
   }
 });
 
-// Index for fast lookups by phone or email
-userSchema.index({ phoneNumber: 1 });
-userSchema.index({ email: 1 });
+
 
 // Hash password before saving
 userSchema.pre('save', async function() {

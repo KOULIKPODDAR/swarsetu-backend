@@ -12,6 +12,9 @@ class RoomManager {
     // Create room if it doesn't exist
     if (!this.rooms.has(callId)) {
       this.rooms.set(callId, new Map());
+      // Track call metadata for saving to history later
+      if (!this.roomMeta) this.roomMeta = new Map();
+      this.roomMeta.set(callId, { startTime: Date.now(), firstJoiner: userId });
       logger.info(`Room created: ${callId}`);
     }
 
@@ -61,6 +64,26 @@ class RoomManager {
 
     return Array.from(room.values())
       .filter(p => p.userId !== excludeUserId);
+  }
+  // Add a line to the room's shared transcript
+  addTranscriptLine(callId, line) {
+    if (!this.roomMeta) this.roomMeta = new Map();
+    const meta = this.roomMeta.get(callId);
+    if (meta) {
+      if (!meta.transcript) meta.transcript = [];
+      meta.transcript.push(line);
+    }
+  }
+
+  // Get the room's metadata (transcript, start time, etc.)
+  getRoomMeta(callId) {
+    if (!this.roomMeta) return null;
+    return this.roomMeta.get(callId) || null;
+  }
+
+  // Clear room metadata after saving
+  clearRoomMeta(callId) {
+    if (this.roomMeta) this.roomMeta.delete(callId);
   }
 
   // Get all participants in a room
