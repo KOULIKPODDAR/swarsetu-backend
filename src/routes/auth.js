@@ -16,29 +16,35 @@ function randomColor() {
 // ── POST /api/auth/register ───────────────────────────
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password, preferredLanguage, phoneNumber } = req.body;
+    const { name, email, password, preferredLanguage, phoneNumber, isPhoneVerified } = req.body;
 
-    // Email already exists?
-    const existingEmail = await User.findOne({ email: email?.toLowerCase().trim() });
-    if (existingEmail) {
-      return res.status(400).json({ error: 'Email already registered' });
+    // Phone number is now required
+    if (!phoneNumber?.trim()) {
+      return res.status(400).json({ error: 'Phone number is required' });
     }
 
-    // Phone already exists? (only if provided)
-    if (phoneNumber?.trim()) {
-      const existingPhone = await User.findOne({ phoneNumber: phoneNumber.trim() });
-      if (existingPhone) {
-        return res.status(400).json({ error: 'Phone number already registered' });
+    // Phone already exists?
+    const existingPhone = await User.findOne({ phoneNumber: phoneNumber.trim() });
+    if (existingPhone) {
+      return res.status(400).json({ error: 'Phone number already registered' });
+    }
+
+    // Email already exists? (only check if email was provided)
+    if (email?.trim()) {
+      const existingEmail = await User.findOne({ email: email.toLowerCase().trim() });
+      if (existingEmail) {
+        return res.status(400).json({ error: 'Email already registered' });
       }
     }
 
     const user = await User.create({
       name,
-      email,
+      email:           email?.trim() || undefined,
       password,
       preferredLanguage,
-      phoneNumber: phoneNumber?.trim() || undefined,
-      avatarColor: randomColor()
+      phoneNumber:     phoneNumber.trim(),
+      isPhoneVerified: isPhoneVerified === true,
+      avatarColor:     randomColor()
     });
 
     const token = signToken(user._id);

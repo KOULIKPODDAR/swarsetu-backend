@@ -12,15 +12,15 @@ const userSchema = new mongoose.Schema({
   // ── Identity ──────────────────────────────────────────
   email: {
     type:      String,
-    required:  true,
     unique:    true,
+    sparse:    true,    // email is now optional
     lowercase: true,
     trim:      true
   },
   phoneNumber: {
     type:     String,
+    required: true,
     unique:   true,
-    sparse:   true,    // allows null while we migrate old users
     trim:     true
   },
   password: {
